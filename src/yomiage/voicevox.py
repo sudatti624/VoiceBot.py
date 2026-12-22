@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Protocol, runtime_checkable
 
+from voicevox_core import VoiceModelId
 from voicevox_core.blocking import Onnxruntime, OpenJtalk, Synthesizer, VoiceModelFile
 
 from yomiage.config import Settings
@@ -64,9 +65,11 @@ class VoicevoxSynthesizer:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self._cache: OrderedDict[CacheKey, bytes] = OrderedDict()
+        self._cache_bytes = 0
         self._lock = Lock()
         self._style_model_paths: dict[int, Path] = {}
-        self._loaded_model_paths: set[Path] = set()
+        # Loaded models and their VOICEVOX model IDs, least recently used first.
+        self._loaded_models: OrderedDict[Path, VoiceModelId] = OrderedDict()
 
         LOGGER.info("Loading VOICEVOX ONNX Runtime: %s", settings.voicevox_onnxruntime_path)
         runtime = Onnxruntime.load_once(filename=str(settings.voicevox_onnxruntime_path))
@@ -119,19 +122,17 @@ class VoicevoxSynthesizer:
         style_id = speaker_id if speaker_id is not None else self.settings.speaker_id
         key = (text, style_id, int(self.settings.speed * 100))
         with self._lock:
-            self._load_model_for_style(style_id)
             cached = self._cache.get(key)
             if cached is not None:
                 self._cache.move_to_end(key)
                 return cached
 
+            self._load_model_for_style(style_id)
             audio_query = self._synthesizer.create_audio_query(text, style_id)
             audio_query.speed_scale = self.settings.speed
             wav_data = self._synthesizer.synthesis(audio_query, style_id)
 
-            self._cache[key] = wav_data
-            while len(self._cache) > self.settings.cache_size:
-                self._cache.popitem(last=False)
+            self._store_in_cache(key, wav_data)
             return wav_data
 
     def is_style_available(self, style_id: int) -> bool:
@@ -140,19 +141,43 @@ class VoicevoxSynthesizer:
     def available_style_ids(self) -> frozenset[int]:
         return self._style_ids
 
+    def _store_in_cache(self, key: CacheKey, wav_data: bytes) -> None:
+        max_bytes = self.settings.cache_max_bytes
+        if self.settings.cache_size == 0 or len(wav_data) > max_bytes:
+            return
+        self._cache[key] = wav_data
+        self._cache_bytes += len(wav_data)
+        while len(self._cache) > self.settings.cache_size or self._cache_bytes > max_bytes:
+            _, evicted = self._cache.popitem(last=False)
+            self._cache_bytes -= len(evicted)
+
     def _load_model_for_style(self, style_id: int) -> None:
         model_path = self._style_model_paths.get(style_id)
         if model_path is None:
             raise VoicevoxConfigError(f"VOICEVOX style ID is not available: {style_id}")
-        if model_path in self._loaded_model_paths:
+        if model_path in self._loaded_models:
+            self._loaded_models.move_to_end(model_path)
             return
 
         LOGGER.info("Opening VOICEVOX model for style_id=%s: %s", style_id, model_path)
-        model = VoiceModelFile.open(model_path)
-        LOGGER.info("Loading VOICEVOX model into synthesizer: %s", model_path)
-        self._synthesizer.load_voice_model(model)
-        self._loaded_model_paths.add(model_path)
+        with VoiceModelFile.open(model_path) as model:
+            # Unload first so the old and new models never occupy memory together.
+            self._make_room_for_model()
+            LOGGER.info("Loading VOICEVOX model into synthesizer: %s", model_path)
+            self._synthesizer.load_voice_model(model)
+            self._loaded_models[model_path] = model.id
         LOGGER.info("Loaded VOICEVOX model: %s", model_path)
+
+    def _make_room_for_model(self) -> None:
+        """Unload least recently used models until one more fits within the limit."""
+        limit = self.settings.max_loaded_models
+        if limit == 0:
+            return
+        while len(self._loaded_models) >= limit:
+            model_path, model_id = next(iter(self._loaded_models.items()))
+            self._synthesizer.unload_voice_model(model_id)
+            del self._loaded_models[model_path]
+            LOGGER.info("Unloaded VOICEVOX model: %s", model_path)
 
 
 def validate_environment(settings: Settings) -> None:

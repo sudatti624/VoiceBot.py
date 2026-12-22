@@ -15,6 +15,9 @@ from dotenv import load_dotenv
 
 MAX_TOKENS_UPPER_BOUND = 100_000
 VOICEVOX_CACHE_SIZE_UPPER_BOUND = 100_000
+VOICEVOX_CACHE_MAX_MB_UPPER_BOUND = 100_000
+VOICEVOX_MAX_LOADED_MODELS_UPPER_BOUND = 1000
+BYTES_PER_MB = 1024 * 1024
 VOICEVOX_SPEED_UPPER_BOUND = 10.0
 VOICEVOX_SPEAKER_ID_UPPER_BOUND = 100_000
 VOICEVOX_CPU_NUM_THREADS_UPPER_BOUND = 1024
@@ -51,6 +54,16 @@ def _get_int(name: str, default: int) -> int:
 def _get_float(name: str, default: float) -> float:
     raw = os.getenv(name)
     return default if raw is None else _parse_float(name, raw)
+
+
+def _get_bool(name: str, *, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    value = raw.strip().lower()
+    if value not in {"true", "false"}:
+        raise ConfigError(f"{name} must be true or false, got {raw!r}")
+    return value == "true"
 
 
 def _get_voicevox_acceleration_mode() -> VoicevoxAccelerationMode:
@@ -99,6 +112,11 @@ class Settings:
     ffmpeg_path: str
     # Passed to voicevox_core's Synthesizer; 0 lets CORE pick based on the machine.
     cpu_num_threads: int = 4
+    # Voice models kept in memory at once; 0 means unlimited.
+    max_loaded_models: int = 2
+    cache_max_bytes: int = 16 * BYTES_PER_MB
+    # When False, every message in a server uses that server's default speaker.
+    user_speaker_enabled: bool = True
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -145,6 +163,22 @@ class Settings:
             maximum=VOICEVOX_CACHE_SIZE_UPPER_BOUND,
         )
 
+        cache_max_mb = _get_int("VOICEVOX_CACHE_MAX_MB", 16)
+        _require_range(
+            "VOICEVOX_CACHE_MAX_MB",
+            cache_max_mb,
+            minimum=0,
+            maximum=VOICEVOX_CACHE_MAX_MB_UPPER_BOUND,
+        )
+
+        max_loaded_models = _get_int("VOICEVOX_MAX_LOADED_MODELS", 2)
+        _require_range(
+            "VOICEVOX_MAX_LOADED_MODELS",
+            max_loaded_models,
+            minimum=0,
+            maximum=VOICEVOX_MAX_LOADED_MODELS_UPPER_BOUND,
+        )
+
         cpu_num_threads = _get_int("VOICEVOX_CPU_NUM_THREADS", 4)
         _require_range(
             "VOICEVOX_CPU_NUM_THREADS",
@@ -180,4 +214,7 @@ class Settings:
             cache_size=cache_size,
             ffmpeg_path=os.getenv("FFMPEG_PATH", "ffmpeg"),
             cpu_num_threads=cpu_num_threads,
+            max_loaded_models=max_loaded_models,
+            cache_max_bytes=cache_max_mb * BYTES_PER_MB,
+            user_speaker_enabled=_get_bool("USER_SPEAKER_ENABLED", default=True),
         )

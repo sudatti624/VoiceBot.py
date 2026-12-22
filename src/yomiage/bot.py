@@ -44,7 +44,12 @@ class YomiageBot(discord.Client):
         intents = discord.Intents.default()
         intents.message_content = True
         intents.voice_states = True
-        super().__init__(intents=intents, allowed_mentions=SAFE_ALLOWED_MENTIONS)
+        # Past messages are never looked up, so skip discord.py's message cache.
+        super().__init__(
+            intents=intents,
+            allowed_mentions=SAFE_ALLOWED_MENTIONS,
+            max_messages=None,
+        )
         self.settings = settings
         self.database = database
         self.translator = translator
@@ -265,6 +270,8 @@ class YomiageBot(discord.Client):
             self.settings.bot_id,
             self.settings.speaker_id,
         )
+        if not self.settings.user_speaker_enabled:
+            return guild_settings.default_speaker_id
         user_speaker_id = self.database.get_user_speaker_id(
             message.guild.id,
             self.settings.bot_id,

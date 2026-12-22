@@ -6,6 +6,7 @@ from typing import cast
 
 import discord
 import pytest
+from discord import app_commands
 
 import yomiage.bot as bot_module
 from yomiage.bot import YomiageBot
@@ -102,7 +103,7 @@ class FakeMessage:
         self.replies.append(content)
 
 
-def make_bot(tmp_path: Path) -> YomiageBot:
+def make_bot(tmp_path: Path, *, user_speaker_enabled: bool = True) -> YomiageBot:
     settings = Settings(
         discord_token="test-token",  # noqa: S106
         bot_id=0,
@@ -117,6 +118,7 @@ def make_bot(tmp_path: Path) -> YomiageBot:
         voicevox_acceleration_mode="CPU",
         cache_size=10,
         ffmpeg_path="ffmpeg",
+        user_speaker_enabled=user_speaker_enabled,
     )
     database = Database(settings.database_path)
     return YomiageBot(settings, database, Translator(database), FakeSynthesizer())
@@ -369,6 +371,39 @@ def test_skip_stops_playback(tmp_path: Path) -> None:
             assert bot._skip_guild(guild)  # pyright: ignore[reportArgumentType]
             assert voice_client.stopped == 1
             assert not bot._skip_guild(FakeGuild(2))  # pyright: ignore[reportArgumentType]
+        finally:
+            await bot.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("enabled", "expected_speaker_id"), [(True, 1), (False, 2)])
+def test_user_speaker_can_be_disabled(
+    tmp_path: Path,
+    enabled: bool,
+    expected_speaker_id: int,
+) -> None:
+    async def scenario() -> None:
+        bot = make_bot(tmp_path, user_speaker_enabled=enabled)
+        guild = FakeGuild(1)
+        author = FakeMember(200, None)
+        message = FakeMessage(
+            content="こんにちは",
+            author=author,
+            guild=guild,
+            channel=FakeTextChannel(20),
+        )
+        bot.database.set_default_speaker_id(guild.id, bot.settings.bot_id, 2)
+        bot.database.set_user_speaker_id(guild.id, bot.settings.bot_id, author.id, 1)
+
+        try:
+            assert bot._speaker_id_for(cast("discord.Message", message)) == expected_speaker_id
+
+            settings_group = bot.tree.get_command("settings")
+            assert isinstance(settings_group, app_commands.Group)
+            assert settings_group.get_command("default_speaker") is not None
+            for name in ("user_speaker", "clear_user_speaker"):
+                assert (settings_group.get_command(name) is not None) is enabled
         finally:
             await bot.close()
 

@@ -187,7 +187,40 @@ Discordで自分がVCに入り、読み上げたいテキストチャンネル�
 モデル本体は、その話者が**初めて使われたときに**読み込みます。使わないモデルでメモリを消費しないためです。
 そのため、再起動後に初めて使う話者は、読み上げ開始まで数秒かかることがあります。
 
+メモリに同時に置くモデルは `VOICEVOX_MAX_LOADED_MODELS`（デフォルト `2`）個までです。超えるときは、最後に使ってから
+最も時間が経ったモデルを解放してから読み込みます。1つの `.vvm` に複数の話者が入っているため、話者の数ではなくファイルの数で数えます。
+上限より多くのモデルを交互に使うと、切り替えのたびに読み込み待ちが発生します。
+
 使わないモデルは `VOICEVOX_MODEL_EXCLUDE` で除外できます。
+
+#### メモリ1GBの環境で動かす場合
+
+`.env` は次の値を目安にしてください。それでも足りない場合は `VOICEVOX_MAX_LOADED_MODELS=1` にします。
+
+```env
+VOICEVOX_MAX_LOADED_MODELS=2
+VOICEVOX_CACHE_MAX_MB=16
+VOICEVOX_CPU_NUM_THREADS=2
+USER_SPEAKER_ENABLED=false
+```
+
+`USER_SPEAKER_ENABLED=false` はユーザーごとの話者設定を止め、全員をサーバーのデフォルト話者で読み上げます。
+読み込むモデルの数が増えにくくなり、使うサーバーが1つだけなら `VOICEVOX_MAX_LOADED_MODELS=1` でも切り替え待ちはほぼ起きません。
+保存済みの話者設定は消えないので、`true` に戻せばまた使えます。
+
+起動は、uvを常駐させないように `.venv` のコマンドを直接使います。`MALLOC_ARENA_MAX` は解放済みのメモリを
+OSへ戻りやすくする設定です。`.env` に書いても効かないため、起動時に指定します（systemdなら `Environment=MALLOC_ARENA_MAX=2`）。
+
+```bash
+MALLOC_ARENA_MAX=2 .venv/bin/yomiage
+```
+
+一時的なメモリ不足に備えて、1GB程度のスワップも用意しておくと安心です。
+実際の使用量は、話者を何人か切り替えて読み上げたあとに次のコマンドで確認できます（RSSの単位はKB）。
+
+```bash
+ps -eo pid,rss,args | grep "[y]omiage"
+```
 
 ## 更新と再起動
 
@@ -228,6 +261,9 @@ Runtime・辞書・モデルは `git pull` や `uv sync` では更新されま�
   ```
 - **新しく追加された設定**: `VOICEVOX_CPU_NUM_THREADS`（合成に使うCPUスレッド数）を追加しました。
   設定しなければ従来どおり `4` です。詳しくは[環境変数](#環境変数)を参照してください。
+- **メモリ使用量の上限**: 同時に読み込むモデル数（`VOICEVOX_MAX_LOADED_MODELS`、デフォルト `2`）と、
+  音声キャッシュの合計サイズ（`VOICEVOX_CACHE_MAX_MB`、デフォルト `16`）に上限が付きました。
+  メモリに余裕があり、以前のようにモデルを読み込んだままにしたい場合は `VOICEVOX_MAX_LOADED_MODELS=0` にしてください。
 
 ## 起動時のトラブルシューティング
 
@@ -317,7 +353,7 @@ Botの返信には辞書の単語などユーザーの入力が含まれます�
 - `/settings serverchat enabled:true`: ServerChat形式の先頭 `[...]<...>` を読まない
 - `/settings serverchat enabled:false`: ServerChat形式の先頭 `[...]<...>` をそのまま読む
 - `/settings default_speaker speaker_id:<ID>`: サーバーのデフォルト話者IDを変更
-- `/settings user_speaker speaker_id:<ID>`: 自分の話者IDを設定
+- `/settings user_speaker speaker_id:<ID>`: 自分の話者IDを設定（`USER_SPEAKER_ENABLED=false` では使えません）
 - `/settings clear_user_speaker`: 自分の話者ID設定を解除
 
 これらのスラッシュコマンドはDiscordの `サーバー管理` 権限なしで実行できます。
@@ -341,6 +377,7 @@ Botの返信には辞書の単語などユーザーの入力が含まれます�
 | `YOMIAGE_DB` | `yomiage.sqlite3` | SQLite DBのパス |
 | `MAX_TOKENS` | `400` | サーバーごとの読み上げトークン上限（1〜100000）。[読み上げの制限](#読み上げの制限)を参照 |
 | `VOICEVOX_SPEAKER_ID` | `3` | デフォルトの話者ID。読み込んだモデルにないIDだと起動しません |
+| `USER_SPEAKER_ENABLED` | `true` | ユーザーごとの話者設定を使うか（`true` / `false`）。`false` にすると全員サーバーのデフォルト話者で読み上げ、`/settings user_speaker` と `/settings clear_user_speaker` は表示されなくなります |
 | `VOICEVOX_SPEED` | `1.2` | 話速（0より大きく10以下） |
 | `VOICEVOX_ONNXRUNTIME_PATH` | `./voicevox_core/onnxruntime/lib/libvoicevox_onnxruntime.so.1.17.3` | ONNX Runtimeのライブラリファイル（1.17〜1.29に対応） |
 | `OPEN_JTALK_DIC_DIR` | `./voicevox_core/dict/open_jtalk_dic_utf_8-1.11` | OpenJTalk辞書ディレクトリ |
@@ -348,7 +385,9 @@ Botの返信には辞書の単語などユーザーの入力が含まれます�
 | `VOICEVOX_MODEL_EXCLUDE` | 空 | 読み込まない `.vvm`。例: `4.vvm`、複数なら `4.vvm,9.vvm` |
 | `VOICEVOX_ACCELERATION_MODE` | `CPU` | `CPU`、`AUTO`、`GPU` のいずれか |
 | `VOICEVOX_CPU_NUM_THREADS` | `4` | 合成に使うCPUスレッド数（0〜1024）。`0` にするとVOICEVOX COREが環境に合わせて決めます |
+| `VOICEVOX_MAX_LOADED_MODELS` | `2` | メモリに同時に置く `.vvm` の数（0〜1000）。`0` にすると無制限です |
 | `VOICEVOX_CACHE_SIZE` | `100` | 音声合成キャッシュ数（0〜100000、`0` で無効）。キャッシュはメモリ上にだけ保存します |
+| `VOICEVOX_CACHE_MAX_MB` | `16` | 音声合成キャッシュの合計サイズの上限（MB、0〜100000、`0` で無効）。件数と合計サイズのどちらかが上限に達すると古いものから消します |
 | `FFMPEG_PATH` | `ffmpeg` | ffmpegコマンド、または実行ファイルの絶対パス。systemdなどでPATHが通らない場合は絶対パスを指定します |
 
 ## 開発
@@ -367,6 +406,7 @@ VOICEVOX CORE本体はGit管理対象外です。
 
 `tests/` 配下に、Discord接続やVOICEVOX COREの実モデルなしで実行できる単体テストを用意しています。
 
+- `test_voicevox.py`: モデルの解放順と音声合成キャッシュの上限
 - `test_rate_limit.py`: トークンバケットのレート制限ロジック
 - `test_translator.py`: 辞書適用・正規表現・英単語/ローマ字変換・文字数省略などのテキスト変換
 - `test_config.py`: 環境変数の検証ロジック

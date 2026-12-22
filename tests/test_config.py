@@ -28,6 +28,9 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         "VOICEVOX_MODEL_EXCLUDE",
         "VOICEVOX_ACCELERATION_MODE",
         "VOICEVOX_CACHE_SIZE",
+        "VOICEVOX_CACHE_MAX_MB",
+        "VOICEVOX_MAX_LOADED_MODELS",
+        "USER_SPEAKER_ENABLED",
         "FFMPEG_PATH",
         "VOICEVOX_CPU_NUM_THREADS",
     ):
@@ -244,4 +247,45 @@ def test_cpu_num_threads_from_env(
 def test_invalid_cpu_num_threads_raises(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
     monkeypatch.setenv("VOICEVOX_CPU_NUM_THREADS", raw)
     with pytest.raises(ConfigError, match="VOICEVOX_CPU_NUM_THREADS"):
+        Settings.from_env()
+
+
+def test_memory_limits_have_defaults() -> None:
+    settings = Settings.from_env()
+    assert settings.max_loaded_models == 2
+    assert settings.cache_max_bytes == 16 * 1024 * 1024
+
+
+def test_memory_limits_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VOICEVOX_MAX_LOADED_MODELS", "0")
+    monkeypatch.setenv("VOICEVOX_CACHE_MAX_MB", "4")
+    settings = Settings.from_env()
+    assert settings.max_loaded_models == 0
+    assert settings.cache_max_bytes == 4 * 1024 * 1024
+
+
+@pytest.mark.parametrize("name", ["VOICEVOX_MAX_LOADED_MODELS", "VOICEVOX_CACHE_MAX_MB"])
+def test_negative_memory_limits_raise(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv(name, "-1")
+    with pytest.raises(ConfigError, match=name):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(None, True), ("true", True), ("false", False), ("FALSE", False)],
+)
+def test_user_speaker_enabled_from_env(
+    monkeypatch: pytest.MonkeyPatch,
+    raw: str | None,
+    expected: bool,
+) -> None:
+    if raw is not None:
+        monkeypatch.setenv("USER_SPEAKER_ENABLED", raw)
+    assert Settings.from_env().user_speaker_enabled is expected
+
+
+def test_invalid_user_speaker_enabled_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("USER_SPEAKER_ENABLED", "off")
+    with pytest.raises(ConfigError, match="USER_SPEAKER_ENABLED"):
         Settings.from_env()

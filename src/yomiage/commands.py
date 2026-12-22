@@ -474,4 +474,8 @@ def setup_commands(bot: YomiageBot) -> None:
         )
         await interaction.response.send_message("あなたの話者設定を解除しました")
 
+    if not bot.settings.user_speaker_enabled:
+        settings_group.remove_command("user_speaker")
+        settings_group.remove_command("clear_user_speaker")
+
     tree.add_command(settings_group)

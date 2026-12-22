@@ -27,14 +27,18 @@ def main() -> None:
         settings = Settings.from_env()
         LOGGER.info(
             "Configuration loaded: db=%s max_tokens=%s speaker_id=%s speed=%s "
-            "acceleration=%s cpu_threads=%s cache_size=%s ffmpeg=%s",
+            "acceleration=%s cpu_threads=%s max_loaded_models=%s cache_size=%s "
+            "cache_max_bytes=%s user_speaker_enabled=%s ffmpeg=%s",
             settings.database_path,
             settings.max_tokens,
             settings.speaker_id,
             settings.speed,
             settings.voicevox_acceleration_mode,
             settings.cpu_num_threads,
+            settings.max_loaded_models,
             settings.cache_size,
+            settings.cache_max_bytes,
+            settings.user_speaker_enabled,
             settings.ffmpeg_path,
         )
         LOGGER.info(
