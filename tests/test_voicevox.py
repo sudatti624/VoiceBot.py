@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Self
 
 import pytest
 
@@ -27,7 +28,7 @@ class FakeModel:
     def close(self) -> None:
         pass
 
-    def __enter__(self) -> FakeModel:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_args: object) -> None:
